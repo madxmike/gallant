@@ -104,7 +104,7 @@ func newPost(accountURL, token string) systemone.Post {
 
 		resp, err := client.Do(req)
 		if err != nil {
-			return nil, &eval.ProviderError{Err: fmt.Errorf("cloudflare: %s: %w", u, requestCause(err))}
+			return nil, &eval.ProviderError{Err: fmt.Errorf("cloudflare: %s: %w", u, eval.RequestCause(err))}
 		}
 		defer resp.Body.Close()
 
@@ -154,14 +154,4 @@ func unwrap(status int, raw []byte) (json.RawMessage, error) {
 		return nil, fmt.Errorf("unexpected response: %w", decodeErr)
 	}
 	return nil, errors.New("request failed without an error message")
-}
-
-// requestCause strips the method-and-URL wrapper net/http puts around a
-// transport failure, so the diagnostic does not name the URL twice.
-func requestCause(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
-	}
-	return err
 }

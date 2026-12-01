@@ -56,20 +56,64 @@ Providers
 
   strands-decider
 
-    A local Strands Decider server (0.1.0+). No API key. The served checkpoint
-    is discovered from the server, and defaults to
-    strands-decider-2B-qwen3.5-v1-2610.
+    Strands Decider v2, AWS Strands Labs' open decision models. A local server
+    answers over plain HTTP with no authentication. The same server deployed in
+    AWS is reached through the AWS SDK, so the run authenticates with the
+    credentials the AWS CLI already has and stores none of its own.
 
-    The server truncates state larger than the checkpoint's context window (4,096
-    tokens for the shipped checkpoints). Start it with --strict-window to reject
-    an oversized file instead, which gallant reports as a file error.
+    Default model  strands-decider-E4B-gemma4-v2-2611
+    Models         the five v2 checkpoints, smallest first:
+                     StrandsAgents/strands-decider-E2B-gemma4-v2-2611
+                     StrandsAgents/strands-decider-E4B-gemma4-v2-2611
+                     StrandsAgents/strands-decider-12B-gemma4-v2-2611
+                     StrandsAgents/strands-decider-26B-A4B-gemma4-v2-2611
+                     StrandsAgents/strands-decider-31B-gemma4-v2-2611
+                   A deployment answers as the checkpoint it was started with,
+                   whatever --model names, and reports it from /health. A name
+                   that differs is a warning, not a failure.
 
-    The server answers one request at a time, so gallant serialises evaluations
-    for this provider and --jobs has no effect on throughput. Files are still
-    reported in order.
+    Target    STRANDS_DECIDER_HOST (default http://127.0.0.1:8000), written as a
+              URI so one variable says where the deployment is and how to reach
+              it:
 
-    Base URL  STRANDS_DECIDER_HOST (default http://127.0.0.1:8000)
+                127.0.0.1:8000              a local server, unsigned HTTP
+                https://decider.example     any HTTP server, unsigned
+                sagemaker://my-endpoint     a SageMaker real-time endpoint
+                lambda://my-function        a Lambda function
+                lambda://my-function?qualifier=live
+                aws://abc.lambda-url.eu-west-1.on.aws
+                                            IAM-signed HTTP, such as a Lambda
+                                            Function URL whose AuthType is
+                                            AWS_IAM
+
+    AWS       Credentials and region come from the standard chain: environment
+              variables, AWS_PROFILE, SSO, or the instance or task role.
+              STRANDS_DECIDER_REGION and STRANDS_DECIDER_PROFILE override them.
+              STRANDS_DECIDER_AWS_SERVICE names the SigV4 service for an aws://
+              host whose own name does not, and defaults to sagemaker.
+
+              The credentials need one of:
+                sagemaker:InvokeEndpoint   on the endpoint, for sagemaker://
+                lambda:InvokeFunction      on the function, for lambda://
+                lambda:InvokeFunctionUrl   on the function, for aws://
+
+    Timing    A deployment answers one request at a time, so gallant serialises
+              evaluations and --jobs has no effect on throughput. Files are still
+              reported in order. A warm decision takes under a second, but a CPU
+              Lambda needs tens of seconds on a long state and up to thirty to
+              start, so a request may take up to two minutes.
+
+    Window    Checkpoints are trained at a 4,096-token window; the Gemma 4 torsos
+              serve 32,768 with --max-batch 4 --max-batch-tokens 34000. A longer
+              file is truncated, or refused when the server runs with
+              --strict-window, which gallant reports as a file error.
 
       pip install strands-decider
-      strands-decider serve StrandsAgents/strands-decider-2B-qwen3.5-v1-2610 --port 8000
+      strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8000
       gallant --provider strands-decider .
+
+      # The same checkpoint on a SageMaker endpoint the role may invoke:
+      STRANDS_DECIDER_HOST=sagemaker://strands-decider-e4b gallant .
+
+      # The Lambda stack's IAM-authenticated Function URL:
+      STRANDS_DECIDER_HOST=aws://abc123.lambda-url.eu-west-1.on.aws gallant .

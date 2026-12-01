@@ -3,7 +3,10 @@ package eval
 
 import (
 	"context"
+	"errors"
 	"io"
+	"net/url"
+	"strings"
 
 	"github.com/madxmike/gallant/rules"
 )
@@ -48,3 +51,28 @@ type ProviderError struct {
 func (e *ProviderError) Error() string { return e.Err.Error() }
 
 func (e *ProviderError) Unwrap() error { return e.Err }
+
+// RequestCause strips the method-and-URL wrapper net/http puts around a
+// transport failure, so a diagnostic does not name the URL twice.
+func RequestCause(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
+// BodySuffix reads a short, single-line snippet of an error response so the
+// provider's own explanation reaches the user. It is bounded, so a large or HTML
+// error page cannot flood the terminal.
+func BodySuffix(body io.Reader) string {
+	b, _ := io.ReadAll(io.LimitReader(body, 512))
+	s := strings.Join(strings.Fields(string(b)), " ")
+	if s == "" {
+		return ""
+	}
+	if len(s) > 200 {
+		s = s[:200] + "..."
+	}
+	return ": " + s
+}

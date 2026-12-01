@@ -16,6 +16,11 @@ type Provider struct {
 	// queried for the names it offers.
 	Models  []string
 	Default string
+	// ModelAdvisory is set by a provider whose deployment answers as the model it
+	// loaded whatever name a request carries. A discovered model name that
+	// differs from the selected one is then a warning, not an error, because the
+	// deployment is not going to honour it either way.
+	ModelAdvisory bool
 	// New builds a Model from the API key and base URL read from the provider's
 	// environment variables, and the selected model name. A provider ignores the
 	// values it does not use. It returns an error when a requirement is unmet,

@@ -1,10 +1,7 @@
-// Package strandsdecider provides an eval.Model backed by a local Strands
-// Decider server.
-//
-// Strands Decider (0.1.0+) is AWS Strands Labs' open-source decision model,
-// served with `strands-decider serve`. It answers the System One contract at
-// POST /v1/systemone, so systemone.HTTP reaches it. The server
-// binds 127.0.0.1 and needs no API key.
+// Package strandsdecider provides an eval.Model backed by a Strands Decider
+// deployment: the local server `strands-decider serve` starts, a SageMaker
+// real-time endpoint, a Lambda function, or any IAM-guarded HTTP endpoint
+// answering the System One contract.
 package strandsdecider
 
 import (
@@ -13,12 +10,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
+	"os"
 	"sync"
 	"time"
 
 	"github.com/madxmike/gallant/eval"
-	"github.com/madxmike/gallant/eval/systemone"
 	"github.com/madxmike/gallant/rules"
 )
 
@@ -26,45 +22,43 @@ import (
 // is unset.
 const defaultHost = "http://127.0.0.1:8000"
 
-// Model evaluates with a Strands Decider server and can report the checkpoint
-// it serves.
+// defaultModel names the checkpoint a deployment is assumed to serve. A
+// deployment answers as whatever checkpoint it loaded and reports that name from
+// /health, so this is a label rather than a request.
+const defaultModel = "strands-decider-E4B-gemma4-v2-2611"
+
+// Model evaluates against a Strands Decider deployment.
 type Model struct {
 	client eval.Model
-	host   string
 
-	// mu serialises evaluations. A Strands Decider server runs one request at a
-	// time (a single worker owns the accelerator), and its Metal/CUDA backend
-	// faults on concurrent inference, so requests must not overlap however many
-	// files gallant evaluates at once.
+	// mu serialises evaluations. A deployment serves one request at a time (a
+	// single worker owns the accelerator, and the local server faults on
+	// concurrent inference), so requests must not overlap however many files
+	// gallant evaluates at once.
 	mu sync.Mutex
 }
 
-// New returns a Model that evaluates with name on the Strands Decider server at
-// host. An empty host falls back to defaultHost. A Strands Decider server serves
-// the single checkpoint it was started with and ignores name; name is sent for
-// compatibility with the System One contract and, in practice, is the name List
-// reports.
-func New(host, name string) *Model {
-	base := hostURL(host)
-	return &Model{client: systemone.New(systemone.HTTP(base, ""), name), host: base}
-}
+func newModel(client eval.Model) *Model { return &Model{client: client} }
 
-var (
-	_ eval.Model  = (*Model)(nil)
-	_ eval.Lister = (*Model)(nil)
-)
-
-// Evaluate implements eval.Model. It serialises requests to the server.
+// Evaluate implements eval.Model. It serialises requests to the deployment.
 func (m *Model) Evaluate(ctx context.Context, r io.Reader, rs []rules.Rule) ([]eval.Finding, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.client.Evaluate(ctx, r, rs)
 }
 
-// List implements eval.Lister. A Strands Decider server serves exactly one
-// checkpoint, named in GET /health, so the set has at most one member.
-func (m *Model) List(ctx context.Context) ([]string, error) {
-	name, err := health(ctx, m.host)
+// discoverable is a Model whose deployment reports the checkpoint it serves. A
+// transport with no way to ask is not one, so it does not claim a model set it
+// cannot read.
+type discoverable struct {
+	*Model
+	health func(context.Context) (string, error)
+}
+
+// List implements eval.Lister. A deployment serves exactly one checkpoint, named
+// by /health, so the set has at most one member.
+func (d discoverable) List(ctx context.Context) ([]string, error) {
+	name, err := d.health(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -74,54 +68,65 @@ func (m *Model) List(ctx context.Context) ([]string, error) {
 	return []string{name}, nil
 }
 
+// New returns the model the deployment named by host serves, where host is a
+// STRANDS_DECIDER_HOST value: a local or self-hosted HTTP server, or an AWS
+// deployment reached through the SDK. name is the checkpoint, which a deployment
+// reports for itself.
+func New(host, name string) (eval.Model, error) {
+	target, err := ParseTarget(host)
+	if err != nil {
+		return nil, err
+	}
+	return build(context.Background(), target, os.Getenv, awsEnv{}, name)
+}
+
 func init() {
 	eval.Register(eval.Provider{
 		Name:      "strands-decider",
 		URLEnvVar: "STRANDS_DECIDER_HOST",
-		Default:   "strands-decider-2B-qwen3.5-v1-2610",
+		Default:   defaultModel,
+		// A deployment answers as the checkpoint it was started with, whatever
+		// name a request carries.
+		ModelAdvisory: true,
 		New: func(_, host, model string) (eval.Model, error) {
-			return New(host, model), nil
+			return New(host, model)
 		},
 	})
 }
 
-// hostURL resolves a base URL from a host value. STRANDS_DECIDER_HOST is
-// conventionally scheme-less, such as "127.0.0.1:8000", so a missing scheme is
-// filled in; an empty value selects the default host.
-func hostURL(host string) string {
-	if host == "" {
-		return defaultHost
-	}
-	if !strings.Contains(host, "://") {
-		return "http://" + host
-	}
-	return host
-}
-
-// discovery bounds the startup health check so an unreachable or slow server
-// does not stall gallant.
+// discovery bounds the startup health check so an unreachable or slow
+// deployment does not stall gallant.
 var discovery = &http.Client{Timeout: 5 * time.Second}
 
-// health reads the served model name from GET /health.
-func health(ctx context.Context, base string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/health", nil)
-	if err != nil {
-		return "", err
+// unsignedHealth reads the served checkpoint from GET /health on a server that
+// takes unauthenticated requests.
+func unsignedHealth(base string) func(context.Context) (string, error) {
+	u := base + "/health"
+	return func(ctx context.Context) (string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return "", err
+		}
+		resp, err := discovery.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		return servedModel(u, resp)
 	}
-	resp, err := discovery.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
+}
+
+// servedModel reads the checkpoint name out of a /health answer.
+func servedModel(u string, resp *http.Response) (string, error) {
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("strands-decider: %s/health: %s", base, resp.Status)
+		return "", fmt.Errorf("strands-decider: %s: %s", u, resp.Status)
 	}
 
 	var h struct {
 		Model string `json:"model"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
-		return "", err
+		return "", fmt.Errorf("strands-decider: %s: %w", u, err)
 	}
 	return h.Model, nil
 }

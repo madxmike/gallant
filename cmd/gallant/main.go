@@ -248,7 +248,10 @@ func newModel(ctx context.Context, spec modelSpec, getenv func(string) string, w
 			case err != nil:
 				fmt.Fprintf(warn, "gallant: %s: cannot list models: %v; using model %q\n", p.Name, err, spec.name)
 			case len(names) > 0 && !slices.Contains(names, spec.name):
-				return nil, unknownModel(p.Name, spec.name, names)
+				if !p.ModelAdvisory {
+					return nil, unknownModel(p.Name, spec.name, names)
+				}
+				fmt.Fprintf(warn, "gallant: %s serves %q, not %q; the served checkpoint answers\n", p.Name, names[0], spec.name)
 			}
 		}
 	}

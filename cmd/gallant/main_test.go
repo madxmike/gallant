@@ -1107,6 +1107,25 @@ func TestNewModel(t *testing.T) {
 			model: "b",
 			check: checkInvalidCommand,
 		},
+		"advisory model differs": {
+			provider: eval.Provider{
+				Name:          "advisory",
+				ModelAdvisory: true,
+				New:           func(string, string, string) (eval.Model, error) { return stubLister{names: []string{"served"}}, nil },
+			},
+			model:    "requested",
+			wantWarn: true,
+			check:    checkModel,
+		},
+		"advisory model agrees": {
+			provider: eval.Provider{
+				Name:          "advisory",
+				ModelAdvisory: true,
+				New:           func(string, string, string) (eval.Model, error) { return stubLister{names: []string{"served"}}, nil },
+			},
+			model: "served",
+			check: checkModel,
+		},
 		"discovery failure warns": {
 			provider: eval.Provider{
 				Name: "discovered",

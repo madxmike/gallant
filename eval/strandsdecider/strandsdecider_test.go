@@ -25,24 +25,11 @@ func TestRegistersProvider(t *testing.T) {
 	if p.Default == "" {
 		t.Error("Default is empty")
 	}
-}
-
-func TestHostURL(t *testing.T) {
-	tests := map[string]string{
-		"":                defaultHost,
-		"127.0.0.1:8000":  "http://127.0.0.1:8000",
-		"http://box:9000": "http://box:9000",
-		"https://box:443": "https://box:443",
-	}
-	for host, want := range tests {
-		if got := hostURL(host); got != want {
-			t.Errorf("hostURL(%q) = %q, want %q", host, got, want)
-		}
+	if !p.ModelAdvisory {
+		t.Error("ModelAdvisory = false, want true: a deployment answers as the checkpoint it loaded")
 	}
 }
 
-// Evaluate must go through systemone.HTTP, reaching /v1/systemone
-// without an Authorization header.
 func TestEvaluateTargetsSystemOne(t *testing.T) {
 	got := make(chan struct {
 		path string
@@ -57,7 +44,10 @@ func TestEvaluateTargetsSystemOne(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New(srv.URL, "strands-decider-2B-qwen3.5-v1-2610")
+	m, err := New(srv.URL, defaultModel)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 	if _, err := m.Evaluate(context.Background(), strings.NewReader("package main"), nil); err != nil {
 		t.Fatalf("Evaluate() error = %v", err)
 	}
@@ -70,7 +60,6 @@ func TestEvaluateTargetsSystemOne(t *testing.T) {
 	}
 }
 
-// List reads the single served checkpoint from GET /health.
 func TestListReadsHealth(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/health" {
@@ -81,7 +70,15 @@ func TestListReadsHealth(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	got, err := New(srv.URL, "").List(context.Background())
+	m, err := New(srv.URL, "")
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	lister, ok := m.(eval.Lister)
+	if !ok {
+		t.Fatal("a deployment that reports /health must be an eval.Lister")
+	}
+	got, err := lister.List(context.Background())
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -90,9 +87,6 @@ func TestListReadsHealth(t *testing.T) {
 	}
 }
 
-// Evaluate must not let two evaluations reach the server at once: a Strands
-// Decider server faults on concurrent inference, so gallant's file-level
-// concurrency (--jobs) must not translate into overlapping requests.
 func TestEvaluateSerialisesRequests(t *testing.T) {
 	var (
 		mu          sync.Mutex
@@ -116,7 +110,10 @@ func TestEvaluateSerialisesRequests(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New(srv.URL, "strands-decider-2B-qwen3.5-v1-2610")
+	m, err := New(srv.URL, defaultModel)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Add(1)
@@ -138,7 +135,21 @@ func TestListFailsWhenHealthUnreachable(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := New(srv.URL, "").List(context.Background()); err == nil {
+	m, err := New(srv.URL, "")
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	lister, ok := m.(eval.Lister)
+	if !ok {
+		t.Fatal("a deployment that reports /health must be an eval.Lister")
+	}
+	if _, err := lister.List(context.Background()); err == nil {
 		t.Fatal("List() error = nil, want an error when /health is unavailable")
+	}
+}
+
+func TestNewRejectsAnUnknownScheme(t *testing.T) {
+	if _, err := New("ftp://box", ""); err == nil {
+		t.Fatal("New(ftp://box) error = nil, want one naming the scheme")
 	}
 }

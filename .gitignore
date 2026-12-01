@@ -8,3 +8,6 @@ coverage.out
 
 # macOS
 .DS_Store
+
+# Working plans and notes, kept locally only
+/.agents/plans/

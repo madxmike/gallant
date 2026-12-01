@@ -165,8 +165,8 @@ func TestHTTP(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != endpoint {
-					t.Errorf("path = %q, want %q", r.URL.Path, endpoint)
+				if r.URL.Path != Endpoint {
+					t.Errorf("path = %q, want %q", r.URL.Path, Endpoint)
 				}
 				if got := r.Header.Get("Authorization"); got != tt.wantAuth {
 					t.Errorf("Authorization = %q, want %q", got, tt.wantAuth)
@@ -195,8 +195,8 @@ func TestBodySuffix(t *testing.T) {
 		strings.Repeat("x", 300): ": " + strings.Repeat("x", 200) + "...",
 	}
 	for in, want := range tests {
-		if got := bodySuffix(strings.NewReader(in)); got != want {
-			t.Errorf("bodySuffix(%q) = %q, want %q", in, got, want)
+		if got := eval.BodySuffix(strings.NewReader(in)); got != want {
+			t.Errorf("BodySuffix(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

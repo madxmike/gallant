@@ -14,12 +14,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,9 +27,9 @@ import (
 	"github.com/madxmike/gallant/rules"
 )
 
-// endpoint is the path, appended to a server's base URL, that answers
+// Endpoint is the path, appended to a deployment's base URL, that answers
 // questions about a state.
-const endpoint = "/v1/systemone"
+const Endpoint = "/v1/systemone"
 
 // Post sends a System One request body for model and returns the response
 // body, the object holding "answers". It reports a failure of the server or
@@ -211,7 +209,7 @@ func sortByLikelihood(out []eval.Outcome) {
 // Bearer token only when non-empty. The returned Post ignores its model
 // argument, because the body already names the model.
 func HTTP(baseURL, apiKey string) Post {
-	u := strings.TrimRight(baseURL, "/") + endpoint
+	u := strings.TrimRight(baseURL, "/") + Endpoint
 	client := &http.Client{Timeout: 30 * time.Second}
 
 	return func(ctx context.Context, _ string, body []byte) ([]byte, error) {
@@ -226,12 +224,12 @@ func HTTP(baseURL, apiKey string) Post {
 
 		resp, err := client.Do(req)
 		if err != nil {
-			return nil, &eval.ProviderError{Err: fmt.Errorf("systemone: %s: %w", u, requestCause(err))}
+			return nil, &eval.ProviderError{Err: fmt.Errorf("systemone: %s: %w", u, eval.RequestCause(err))}
 		}
 		defer resp.Body.Close()
 
 		if resp.StatusCode != http.StatusOK {
-			return nil, &eval.ProviderError{Err: fmt.Errorf("systemone: %s: %s%s", u, resp.Status, bodySuffix(resp.Body))}
+			return nil, &eval.ProviderError{Err: fmt.Errorf("systemone: %s: %s%s", u, resp.Status, eval.BodySuffix(resp.Body))}
 		}
 
 		raw, err := io.ReadAll(resp.Body)
@@ -270,29 +268,4 @@ type answer struct {
 	Score         float64            `json:"score"`
 	Confidence    float64            `json:"confidence"`
 	Probabilities map[string]float64 `json:"probabilities"`
-}
-
-// requestCause strips the method-and-URL wrapper net/http puts around a
-// transport failure, so the diagnostic does not name the URL twice.
-func requestCause(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
-	}
-	return err
-}
-
-// bodySuffix reads a short, single-line snippet of an error response so the
-// server's own explanation reaches the user. It is bounded so a large or HTML
-// error page cannot flood the terminal.
-func bodySuffix(body io.Reader) string {
-	b, _ := io.ReadAll(io.LimitReader(body, 512))
-	s := strings.Join(strings.Fields(string(b)), " ")
-	if s == "" {
-		return ""
-	}
-	if len(s) > 200 {
-		s = s[:200] + "..."
-	}
-	return ": " + s
 }

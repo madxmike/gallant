@@ -48,9 +48,31 @@ For information on making Rules see `gallant --help rules`
 
 For information on available providers see `gallant --help providers`
 
+## Strands Decider on AWS
+
+Strands Decider serves the same protocol whether it runs on your machine or in
+your AWS account, so `--provider strands-decider` reaches either. Point it at a
+deployment with `STRANDS_DECIDER_HOST`, written as a URI:
+
+```sh
+STRANDS_DECIDER_HOST=sagemaker://strands-decider-e4b gallant .        # SageMaker endpoint
+STRANDS_DECIDER_HOST=lambda://strands-decider gallant .               # direct invocation
+STRANDS_DECIDER_HOST=aws://abc.lambda-url.eu-west-1.on.aws gallant .   # IAM Function URL
+```
+
+Credentials and region come from the AWS SDK's own chain, so no secret is stored
+in gallant: a laptop uses `AWS_PROFILE` or SSO, and CI uses the task or instance
+role it already has. [The example](examples/strands-decider-aws) has the policy
+each target needs and the commands that check a deployment before gallant
+reaches it.
+
 ## Limitations
 
 Decision models as of writing (10/10/2026) have relatively small input context windows (orders of a couple hundred to a couple thousand tokens). Some hosted models have larger contexts, but you should expect rejections if the file you are linting is too large. 
+
+Strands Decider v2 is trained at a 4,096-token window. The Gemma 4 checkpoints
+serve 32,768 with `--max-batch 4 --max-batch-tokens 34000`, which is wider than
+the other decision models gallant speaks to.
 
 If you are facing this you may chunk the file yourself into relevant, smaller, pieces. Gallant does not do this itself, but you can pass arbitrary input from stdin (See Usage above). 
 
